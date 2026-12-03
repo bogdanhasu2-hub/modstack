@@ -2,7 +2,7 @@
 
 Сайт и нативный лаунчер для Windows: сборки, моды и готовые кфг для GTA V, Roblox, Standoff 2, Minecraft, CS2, Dota 2 и Rust. Каталог MODSTACK бесплатный — без подписок, корзин и платных разблокировок. В пользовательском маркете авторы могут сами назначить цену за свой кфг, но MODSTACK не проводит платежи и не берёт комиссию. Донат в крипте добровольный и ничего не открывает.
 
-- [RELEASE.md](./RELEASE.md) — состояние сборки 3.0.0, проверки и известные ограничения.
+- [RELEASE.md](./RELEASE.md) — состояние сборки 3.1.0, проверки и известные ограничения.
 - [PROMOTION.md](./PROMOTION.md) — позиционирование, контент-план и метрики.
 
 ## Что уже работает
@@ -91,7 +91,7 @@ npx.cmd wrangler@latest deploy
 | `APP_ORIGIN` | нет | дополнительные origin через запятую, если фронтенд отдельно |
 | `PORT` | нет | порт Express, по умолчанию `8787` |
 | `VITE_API_URL` | для EXE | адрес API, зашиваемый в сборку лаунчера |
-| `LAUNCHER_URL` | для деплоя | прямая HTTPS-ссылка на portable EXE для кнопки «Скачать»; без неё сервер отдаёт локальный `dist/downloads/MODSTACK-Portable.exe` |
+| `LAUNCHER_URL` | для деплоя | прямая HTTPS-ссылка на portable EXE для кнопки «Скачать»; без неё сервер отдаёт локальный `dist/downloads/MODSTACK-Portable-3.1.0.exe` |
 
 `.env` читается сервером автоматически и не коммитится.
 
@@ -179,26 +179,26 @@ npm run dist:win
 
 Готовые файлы:
 
-- `release/MODSTACK-Portable-3.0.0.exe` — portable без установки;
-- `release/MODSTACK-Setup-3.0.0.exe` — установщик NSIS;
-- `public/downloads/MODSTACK-Portable.exe` — локальная копия для кнопок «Скачать» на сайте.
+- `release/MODSTACK-Portable-3.1.0.exe` — portable без установки;
+- `release/MODSTACK-Setup-3.1.0.exe` — установщик NSIS;
+- `public/downloads/MODSTACK-Portable-3.1.0.exe` — локальная копия для кнопок «Скачать» на сайте.
 
 После пересборки скопируйте portable в `public/downloads/` и пересоберите сайт:
 
 ```powershell
-Copy-Item .\release\MODSTACK-Portable-3.0.0.exe .\public\downloads\MODSTACK-Portable.exe -Force
+Copy-Item .\release\MODSTACK-Portable-3.1.0.exe .\public\downloads\MODSTACK-Portable-3.1.0.exe -Force
 npm run build
 ```
 
 Для Render локальный EXE не коммитится (файл больше лимита GitHub и исключён в `.gitignore`). Загрузите portable в **GitHub Releases** (бесплатно, до 2 ГБ на файл) или в Cloudflare R2, затем задайте `LAUNCHER_URL` в Render:
 
 ```text
-LAUNCHER_URL=https://github.com/USER/modstack/releases/download/v3.0.0/MODSTACK-Portable.exe
+LAUNCHER_URL=https://github.com/USER/modstack/releases/download/v3.1.0/MODSTACK-Portable-3.1.0.exe
 ```
 
 Кнопки «Скачать» ведут на `/api/download/launcher`: сервер перенаправляет на `LAUNCHER_URL`, а локально отдаёт файл из `dist/downloads/`. Установщик не подписан сертификатом, поэтому SmartScreen может показать предупреждение.
 
-Portable и Setup лежат в постоянном [GitHub Release](https://github.com/bogdanhasu2-hub/modstack/releases/tag/v3.0.0). GitHub Releases бесплатны, не истекают и отдают файл напрямую; для боевого запуска используйте их или Cloudflare R2.
+Portable и Setup лежат в постоянном [GitHub Release](https://github.com/bogdanhasu2-hub/modstack/releases/tag/v3.1.0). GitHub Releases бесплатны, не истекают и отдают файл напрямую; для боевого запуска используйте их или Cloudflare R2.
 
 ## Безопасность профилей загрузчиков
 
