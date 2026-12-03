@@ -1,0 +1,24 @@
+node_modules/
+dist/
+release/
+artifacts/
+.vite/
+*.log
+
+# Секреты и локальная база
+.env
+.env.*
+!.env.example
+server/data/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+
+# Большие бинарники не коммитим
+public/downloads/*.exe
+!public/downloads/.gitkeep
+
+# Локальные утилиты, токены и ключи
+/tools/
+
