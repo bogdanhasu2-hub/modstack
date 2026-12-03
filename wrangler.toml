@@ -20,8 +20,8 @@ binding = "FILES"
 id = "2ef01b2d21464f37b76127e665bb5b5c"
 
 [vars]
-APP_ORIGIN = "https://modstack.pages.dev"
+APP_ORIGIN = "https://modstack.descriptive-square-3dd.workers.dev"
 ADMIN_EMAIL = "owner@modstack.local"
-PUBLIC_ORIGIN = "https://modstack.pages.dev"
+PUBLIC_ORIGIN = "https://modstack.descriptive-square-3dd.workers.dev"
 LAUNCHER_URL = "https://github.com/bogdanhasu2-hub/modstack/releases/download/v3.1.0/MODSTACK-Portable-3.1.0.exe"
 CLOUD_QUOTA_BYTES = "262144000"
