@@ -1,10 +1,10 @@
 # MODSTACK — состояние релиза 3.0.0
 
-Обновлено: 3 декабря 2026. Документ фиксирует собранные артефакты, проверки и ограничения. Временный демо-стенд поднят через Serveo; постоянного production-деплоя пока нет.
+Обновлено: 3 декабря 2026. Документ фиксирует собранные артефакты, проверки и ограничения. Исходники и постоянные файлы опубликованы на GitHub; production-деплой на Render ожидает создания бесплатного аккаунта Render и базы Turso.
 
-- Демо-сайт: `https://fb372532f43a2d14-104-28-222-18.serveousercontent.com/`
-- Файлы Portable + Setup: `https://gofile.io/d/J4OWxWg1`
-- Инструкция по перезапуску и переезду: [DEPLOY-TEMP.md](./DEPLOY-TEMP.md)
+- Репозиторий: `https://github.com/bogdanhasu2-hub/modstack`
+- Файлы Portable + Setup: `https://github.com/bogdanhasu2-hub/modstack/releases/tag/v3.0.0`
+- Инструкция по Render + Turso: [README.md](./README.md#бесплатный-хостинг-render--turso)
 
 Serveo бесплатно показывает предупреждение «Continue to Site» при первом входе. Демо-домен живёт, пока запущены туннель и API, и не является постоянным хостингом.
 

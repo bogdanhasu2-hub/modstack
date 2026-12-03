@@ -4,7 +4,6 @@
 
 - [RELEASE.md](./RELEASE.md) — состояние сборки 3.0.0, проверки и известные ограничения.
 - [PROMOTION.md](./PROMOTION.md) — позиционирование, контент-план и метрики.
-- [DEPLOY-TEMP.md](./DEPLOY-TEMP.md) — временный публичный стенд, бесплатное облако и как переехать на постоянный хостинг.
 
 ## Что уже работает
 
@@ -183,7 +182,7 @@ LAUNCHER_URL=https://github.com/USER/modstack/releases/download/v3.0.0/MODSTACK-
 
 Кнопки «Скачать» ведут на `/api/download/launcher`: сервер перенаправляет на `LAUNCHER_URL`, а локально отдаёт файл из `dist/downloads/`. Установщик не подписан сертификатом, поэтому SmartScreen может показать предупреждение.
 
-Временный публичный стенд и бесплатное облако для файлов описаны в [DEPLOY-TEMP.md](./DEPLOY-TEMP.md). Сейчас Portable и Setup лежат в GoFile; это демо-зеркало без SLA, а не постоянное хранилище. Для боевого запуска используйте GitHub Releases или Cloudflare R2.
+Portable и Setup лежат в постоянном [GitHub Release](https://github.com/bogdanhasu2-hub/modstack/releases/tag/v3.0.0). GitHub Releases бесплатны, не истекают и отдают файл напрямую; для боевого запуска используйте их или Cloudflare R2.
 
 ## Безопасность профилей загрузчиков
 
