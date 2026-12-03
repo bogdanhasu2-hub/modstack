@@ -95,7 +95,7 @@ export function AuthModal() {
           </div>
           <div className="auth-aside-foot">
             <span><Sparkles size={14} /> Каталог MODSTACK бесплатно</span>
-            <span>v3.0 / 2026</span>
+            <span>v3.1 / 2026</span>
           </div>
         </aside>
         <div className="auth-main">

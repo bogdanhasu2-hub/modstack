@@ -9,7 +9,7 @@ import { migrate, all, one, execute } from './db.mjs';
 import { seed } from './seed.mjs';
 import { hashPassword, verifyPassword, newToken, hashToken, newId, slugify, publicUser, usernameKey } from './security.mjs';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const __dirname = globalThis.__MODSTACK_WORKER__ ? '' : path.dirname(fileURLToPath(import.meta.url));
 const app = express();
 const PORT = Number(process.env.PORT || 8787);
 const isProduction = process.env.NODE_ENV === 'production';
@@ -164,7 +164,7 @@ function rateLimit(key, max, windowMs) {
   if (entry.count > max) return false;
   return true;
 }
-setInterval(() => {
+if (!globalThis.__MODSTACK_WORKER__) setInterval(() => {
   const now = Date.now();
   for (const [key, entry] of buckets) if (entry.resetAt <= now) buckets.delete(key);
 }, 10 * 60 * 1000).unref();
@@ -197,10 +197,96 @@ const BETA_GAMES = new Set(KNOWN_GAMES);
 const MARKET_STATUSES = new Set(['pending', 'approved', 'rejected', 'hidden']);
 const MARKET_EXTENSIONS = new Set(['.cfg', '.ini', '.toml', '.json', '.txt']);
 const MARKET_MAX_FILE = 2 * 1024 * 1024;
+const CLOUD_MAX_FILE = Math.min(25 * 1024 * 1024, Math.max(1024 * 1024, Number(process.env.CLOUD_MAX_FILE_BYTES || 20 * 1024 * 1024)));
+const CLOUD_QUOTA_BYTES = Number(process.env.CLOUD_QUOTA_BYTES || 250 * 1024 * 1024);
+const CLOUD_EXTENSIONS = new Set(['.cfg', '.ini', '.toml', '.json', '.txt', '.yaml', '.yml', '.zip', '.rar', '.7z', '.pak', '.rpf', '.oiv', '.xml', '.lua']);
+const CLOUD_ARCHIVE_EXTENSIONS = new Set(['.zip', '.rar', '.7z']);
+const CLOUD_BLOCKED_EXTENSIONS = new Set(['.exe', '.dll', '.msi', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.sys', '.drv', '.asi', '.com', '.jar', '.lnk']);
 const MARKET_BLOCKED = /(?<![\p{L}\p{N}_])(?:чит(?:ы|ер(?:а|у|ом|е|ы|ов|ам|ами|ах|ский|ского|ская|ское|ские|ских)?|ит(?:ь)?|ов|ами)?|cheat(?:s|er|ers|ing)?|aimbot(?:s)?|wallhack(?:s)?|triggerbot(?:s)?|античит(?:ы|а|ов|ами)?|anti-?cheat(?:s)?|inject(?:or|ors|ion|ions)?|инжект(?:ор|ора|оры|оров)?|bypass(?:es|ed|ing)?|обход\s+защит(?:ы)?|dll|executor(?:s)?|exploit(?:s)?)(?![\p{L}\p{N}_])/iu;
 
 function hasMarketPolicyViolation(text) {
   return MARKET_BLOCKED.test(String(text || ''));
+}
+
+function kvBinding() {
+return globalThis.__MODSTACK_KV__ || null;
+}
+
+function randomKey(prefix) {
+return prefix + '/' + newId('obj');
+}
+
+async function putBlob(key, buffer, mime) {
+const store = kvBinding();
+if (!store) return false;
+await store.put(key, buffer, { metadata: { mime: mime || 'application/octet-stream' } });
+return true;
+}
+
+async function getBlob(key) {
+const store = kvBinding();
+if (!store || !key) return null;
+const value = await store.get(key, 'arrayBuffer');
+return value ? Buffer.from(new Uint8Array(value)) : null;
+}
+
+async function deleteBlob(key) {
+const store = kvBinding();
+if (store && key) await store.delete(key);
+}
+
+async function sha256Hex(buffer) {
+const digest = await globalThis.crypto.subtle.digest('SHA-256', buffer);
+return Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+function cloudFileName(value) {
+return path.basename(decodeUploadName(value)).replace(/[\\/:*?"<>|]+/g, '_').slice(0, 140) || 'file.bin';
+}
+
+function inspectCloudFile(file, kind) {
+if (!file || !file.buffer?.length) return { error: 'Выберите файл' };
+const name = cloudFileName(file.originalname);
+const extension = path.extname(name).toLowerCase();
+if (CLOUD_BLOCKED_EXTENSIONS.has(extension)) return { error: 'EXE, DLL, инжекторы и скрипты запуска запрещены' };
+if (!CLOUD_EXTENSIONS.has(extension)) return { error: 'Формат не поддерживается. Разрешены конфиги и архивы модов' };
+if (file.size > CLOUD_MAX_FILE) return { error: 'Файл больше 20 МБ' };
+if (file.size < 4) return { error: 'Файл пустой или слишком короткий' };
+const buffer = Buffer.from(file.buffer);
+const isArchive = CLOUD_ARCHIVE_EXTENSIONS.has(extension);
+const zip = buffer.length >= 4 && buffer[0] === 0x50 && buffer[1] === 0x4b;
+const rar = buffer.subarray(0, 7).equals(Buffer.from([0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]));
+const seven = buffer.subarray(0, 6).equals(Buffer.from([0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]));
+if (buffer.length >= 2 && buffer[0] === 0x4d && buffer[1] === 0x5a) return { error: 'Исполняемые файлы запрещены' };
+if (buffer.length >= 4 && buffer[0] === 0x7f && buffer[1] === 0x45 && buffer[2] === 0x4c && buffer[3] === 0x46) return { error: 'Исполняемые файлы запрещены' };
+if (!isArchive && (zip || rar || seven)) return { error: 'Архив нужно загрузить с расширением .zip, .rar или .7z' };
+if (isArchive && !(zip || rar || seven)) return { error: 'Файл не похож на архив мода' };
+if (!isArchive) {
+if (buffer.includes(0)) return { error: 'Бинарные файлы запрещены. Для модов используйте архив' };
+const text = buffer.toString('utf8');
+if (!text.trim()) return { error: 'Файл пустой' };
+if (hasMarketPolicyViolation(text + '\n' + name)) return { error: 'Читы, DLL-инжекторы и обход античитов запрещены' };
+}
+if (hasMarketPolicyViolation(name)) return { error: 'Название файла нарушает правила: читы и инжекторы запрещены' };
+if (kind === 'config' && isArchive) return { error: 'В конфиги можно загрузить только текстовый файл' };
+return { name, buffer, size: buffer.length, mime: isArchive ? 'application/octet-stream' : 'text/plain; charset=utf-8', extension, kind: isArchive ? 'mod' : (kind === 'mod' ? 'mod' : 'config') };
+}
+
+function publicCloudFile(row) {
+if (!row) return null;
+return {
+id: row.id,
+name: row.name,
+game: row.game,
+kind: row.kind,
+mime: row.mime,
+size: Number(row.size || 0),
+sha256: row.sha256 || '',
+note: row.note || '',
+sourcePath: row.source_path || '',
+createdAt: row.created_at,
+updatedAt: row.updated_at,
+};
 }
 
 function publicMarketListing(row, viewer = null, adminView = false) {
@@ -489,15 +575,15 @@ async function publicCatalog() {
 }
 
 app.get('/api/download/launcher', (req, res) => {
-  const external = String(process.env.LAUNCHER_URL || '').trim();
+  const external = String(process.env.LAUNCHER_URL || 'https://github.com/bogdanhasu2-hub/modstack/releases/download/v3.1.0/MODSTACK-Portable-3.1.0.exe').trim();
   if (/^https?:\/\//i.test(external)) return res.redirect(302, external);
   const candidates = [
-    path.join(__dirname, '..', 'dist', 'downloads', 'MODSTACK-Portable.exe'),
-    path.join(__dirname, '..', 'public', 'downloads', 'MODSTACK-Portable.exe'),
+    path.join(__dirname, '..', 'dist', 'downloads', 'MODSTACK-Portable-3.1.0.exe'),
+    path.join(__dirname, '..', 'public', 'downloads', 'MODSTACK-Portable-3.1.0.exe'),
   ];
   const local = candidates.find((file) => fs.existsSync(file));
   if (!local) return fail(res, 404, 'Сборка лаунчера ещё не опубликована');
-  res.download(local, 'MODSTACK-Portable.exe');
+  res.download(local, 'MODSTACK-Portable-3.1.0.exe');
 });
 
 app.get('/api/health', async (req, res, next) => {
@@ -683,6 +769,11 @@ const marketUpload = multer({
   limits: { fileSize: MARKET_MAX_FILE, files: 1 },
 });
 
+const cloudUpload = multer({
+storage: multer.memoryStorage(),
+limits: { fileSize: CLOUD_MAX_FILE, files: 1 },
+});
+
 function inspectMarketFile(file) {
   if (!file || !file.buffer?.length) return { error: 'Выберите файл конфига' };
   const name = path.basename(decodeUploadName(file.originalname)).slice(0, 120);
@@ -816,13 +907,15 @@ app.post('/api/market/listings', requireUser, marketUpload.single('file'), async
     if (Number(total?.count || 0) >= 30) return fail(res, 422, 'Достигнут лимит публикаций: 30.');
     const now = new Date().toISOString();
     const id = newId('mkt');
+    const objectKey = randomKey('market/' + id);
+    const stored = await putBlob(objectKey, inspected.buffer, inspected.mime);
     await execute(
       `INSERT INTO market_listings
        (id, seller_id, game, title, summary, description, price_rub, contact, version,
-        file_name, file_mime, file_size, file_data, status, moderator_note, downloads, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 0, ?, ?)`,
+        file_name, file_mime, file_size, file_data, data_key, status, moderator_note, downloads, created_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'pending', '', 0, ?, ?)`,
       [id, req.user.id, game, title, summary, description, price, contact, version,
-        inspected.name, inspected.mime, inspected.size, new Uint8Array(inspected.buffer), now, now],
+        inspected.name, inspected.mime, inspected.size, stored ? new Uint8Array(0) : new Uint8Array(inspected.buffer), stored ? objectKey : '', now, now],
     );
     await audit(req.user, 'market.submit', 'market_listing', id, JSON.stringify({ title, game, price, file: inspected.name }));
     const row = await one(
@@ -933,7 +1026,7 @@ app.get('/api/market/:id/download', async (req, res, next) => {
       return fail(res, 403, 'Сначала оформите заказ, затем продавец подтвердит оплату');
     }
     const name = String(row.file_name || 'config.cfg').replace(/[^a-zA-Z0-9._-]/g, '_') || 'config.cfg';
-    const body = fileBuffer(row.file_data);
+    const body = (await getBlob(row.data_key)) || fileBuffer(row.file_data);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Length', String(body.length));
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -942,6 +1035,138 @@ app.get('/api/market/:id/download', async (req, res, next) => {
     await execute('UPDATE market_listings SET downloads = downloads + 1 WHERE id = ?', [row.id]);
     res.send(body);
   } catch (error) { next(error); }
+});
+
+app.get('/api/cloud', requireUser, async (req, res, next) => {
+try {
+const rows = await all('SELECT * FROM cloud_files WHERE user_id = ? ORDER BY created_at DESC LIMIT 500', [req.user.id]);
+const usage = await one('SELECT COALESCE(SUM(size), 0) AS used, COUNT(*) AS count FROM cloud_files WHERE user_id = ?', [req.user.id]);
+res.setHeader('Cache-Control', 'no-store');
+res.json({
+files: rows.map(publicCloudFile),
+quota: {
+used: Number(usage?.used || 0),
+limit: CLOUD_QUOTA_BYTES,
+files: Number(usage?.count || 0),
+maxFile: CLOUD_MAX_FILE,
+},
+});
+} catch (error) { next(error); }
+});
+
+app.post('/api/cloud/check', requireUser, async (req, res, next) => {
+try {
+const input = Array.isArray(req.body?.hashes) ? req.body.hashes : [];
+const hashes = Array.from(new Set(input.map((value) => clean(value, 64).toLowerCase()).filter((value) => /^[a-f0-9]{64}$/.test(value)))).slice(0, 100);
+if (!hashes.length) return res.json({ existing: [] });
+const places = hashes.map(() => '?').join(', ');
+const rows = await all('SELECT sha256 FROM cloud_files WHERE user_id = ? AND sha256 IN (' + places + ')', [req.user.id, ...hashes]);
+res.setHeader('Cache-Control', 'no-store');
+res.json({ existing: rows.map((row) => row.sha256) });
+} catch (error) { next(error); }
+});
+
+app.post('/api/cloud', requireUser, cloudUpload.single('file'), async (req, res, next) => {
+try {
+if (!rateLimit('cloud:upload:' + req.user.id, 120, 60 * 60 * 1000)) {
+return fail(res, 429, 'Слишком много загрузок. Подождите немного.');
+}
+const game = clean(req.body?.game, 40) || 'GTA V';
+if (!KNOWN_GAMES.includes(game)) return fail(res, 422, 'Выберите игру из списка', { game: 'Выберите игру' });
+const kind = clean(req.body?.kind, 12) === 'mod' ? 'mod' : 'config';
+const note = clean(req.body?.note, 500);
+const sourcePath = clean(req.body?.sourcePath, 300).replace(/\\/g, '/');
+const inspected = inspectCloudFile(req.file, kind);
+if (inspected.error) return fail(res, 422, inspected.error, { file: inspected.error });
+if (hasMarketPolicyViolation(note + '\n' + sourcePath + '\n' + inspected.name)) {
+return fail(res, 422, 'Читы, DLL-инжекторы и обход античитов запрещены');
+}
+const usage = await one('SELECT COALESCE(SUM(size), 0) AS used FROM cloud_files WHERE user_id = ?', [req.user.id]);
+const used = Number(usage?.used || 0);
+if (used + inspected.size > CLOUD_QUOTA_BYTES) {
+return fail(res, 413, 'Закончилось место в облаке. Удалите старые файлы.');
+}
+const sha256 = await sha256Hex(inspected.buffer);
+const duplicate = await one('SELECT * FROM cloud_files WHERE user_id = ? AND sha256 = ? LIMIT 1', [req.user.id, sha256]);
+if (duplicate) return res.json({ file: publicCloudFile(duplicate), duplicate: true });
+const id = newId('cloud');
+const key = randomKey('cloud/' + req.user.id);
+const stored = await putBlob(key, inspected.buffer, inspected.mime);
+const now = new Date().toISOString();
+await execute(
+'INSERT INTO cloud_files (id, user_id, name, game, kind, mime, size, sha256, kv_key, data, note, source_path, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+[id, req.user.id, inspected.name, game, inspected.kind, inspected.mime, inspected.size, sha256, stored ? key : '', stored ? null : inspected.buffer, note, sourcePath, now, now],
+);
+await audit(req.user, 'cloud.upload', 'cloud_file', id, inspected.name + ' · ' + inspected.size + ' B');
+const row = await one('SELECT * FROM cloud_files WHERE id = ?', [id]);
+res.status(201).json({ file: publicCloudFile(row) });
+} catch (error) { next(error); }
+});
+
+app.get('/api/cloud/:id/download', requireUser, async (req, res, next) => {
+try {
+const row = await one('SELECT * FROM cloud_files WHERE id = ?', [req.params.id]);
+if (!row) return fail(res, 404, 'Файл не найден');
+if (row.user_id !== req.user.id && req.user.role !== 'admin') return fail(res, 403, 'Нет доступа к файлу');
+const body = (await getBlob(row.kv_key)) || fileBuffer(row.data);
+if (!body.length) return fail(res, 404, 'Данные файла потеряны');
+const name = cloudFileName(row.name);
+res.setHeader('Content-Type', row.mime || 'application/octet-stream');
+res.setHeader('Content-Length', String(body.length));
+res.setHeader('X-Content-Type-Options', 'nosniff');
+res.setHeader('Content-Disposition', 'attachment; filename="' + name.replace(/[^a-zA-Z0-9._-]/g, '_') + '"; filename*=UTF-8\'\'' + encodeURIComponent(name));
+res.setHeader('Cache-Control', 'private, no-store');
+res.send(body);
+} catch (error) { next(error); }
+});
+
+app.delete('/api/cloud/:id', requireUser, async (req, res, next) => {
+try {
+const row = await one('SELECT * FROM cloud_files WHERE id = ?', [req.params.id]);
+if (!row) return fail(res, 404, 'Файл не найден');
+if (row.user_id !== req.user.id && req.user.role !== 'admin') return fail(res, 403, 'Нет доступа к файлу');
+await deleteBlob(row.kv_key);
+await execute('DELETE FROM cloud_files WHERE id = ?', [row.id]);
+await audit(req.user, 'cloud.delete', 'cloud_file', row.id, row.name);
+res.status(204).end();
+} catch (error) { next(error); }
+});
+
+app.post('/api/cloud/:id/publish', requireUser, async (req, res, next) => {
+try {
+if (!rateLimit('cloud:publish:' + req.user.id, 20, 60 * 60 * 1000)) return fail(res, 429, 'Слишком много публикаций. Попробуйте позже.');
+const row = await one('SELECT * FROM cloud_files WHERE id = ? AND user_id = ?', [req.params.id, req.user.id]);
+if (!row) return fail(res, 404, 'Файл не найден');
+if (row.kind !== 'config') return fail(res, 422, 'В маркет можно отправить только текстовый конфиг');
+const body = (await getBlob(row.kv_key)) || fileBuffer(row.data);
+if (!body.length) return fail(res, 404, 'Данные файла потеряны');
+if (body.length > MARKET_MAX_FILE) return fail(res, 422, 'Конфиг больше 2 МБ');
+const text = body.toString('utf8');
+if (!text.trim() || hasMarketPolicyViolation(text + '\n' + row.name)) {
+return fail(res, 422, 'Конфиг не прошёл проверку правил маркета');
+}
+const existing = await one("SELECT id FROM market_listings WHERE seller_id = ? AND data_key = ? AND status IN ('pending', 'approved', 'hidden') LIMIT 1", [req.user.id, row.kv_key || row.id]);
+if (existing) return fail(res, 409, 'Этот конфиг уже отправлен в маркет');
+const title = clean(path.basename(row.name, path.extname(row.name)).replace(/[_-]+/g, ' '), 60) || 'Конфиг из облака';
+const note = clean(req.body?.note, 800) || clean(row.note, 800);
+const summaryNote = clean(note, 200);
+ const summary = summaryNote.length >= 12 ? summaryNote : ('Конфиг для ' + row.game + ' из папки лаунчера');
+const description = clean(req.body?.description, 2600) || (note.length >= 30 ? note : ('Конфиг «' + title + '» для ' + row.game + '. Загружен из папки лаунчера MODSTACK. Проверьте совместимость с вашей версией игры.'));
+const fields = {};
+if (title.length < 4) fields.title = 'Название: от 4 символов';
+if (summary.length < 12) fields.summary = 'Короткое описание: от 12 символов';
+if (description.length < 30) fields.description = 'Подробное описание: от 30 символов';
+if (Object.keys(fields).length) return fail(res, 422, 'Проверьте поля публикации', fields);
+const id = newId('mkt');
+const now = new Date().toISOString();
+await execute(
+'INSERT INTO market_listings (id, seller_id, game, title, summary, description, price_rub, contact, version, file_name, file_mime, file_size, file_data, data_key, status, moderator_note, downloads, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?, ?, ?, \'pending\', \'\', 0, ?, ?)',
+[id, req.user.id, row.game, title, summary, description, req.user.email, '1.0', row.name, 'text/plain; charset=utf-8', body.length, Buffer.alloc(0), row.kv_key || '', now, now],
+);
+await audit(req.user, 'cloud.publish', 'market_listing', id, title);
+const listing = await one('SELECT l.*, u.username AS seller_username, u.avatar_color AS seller_color FROM market_listings l JOIN users u ON u.id = l.seller_id WHERE l.id = ?', [id]);
+res.status(201).json({ listing: publicMarketListing(listing, req.user) });
+} catch (error) { next(error); }
 });
 
 app.get('/api/admin/market', requireAdmin, async (req, res, next) => {
@@ -982,7 +1207,7 @@ app.get('/api/admin/market/:id/file', requireAdmin, async (req, res, next) => {
     const row = await one('SELECT * FROM market_listings WHERE id = ?', [req.params.id]);
     if (!row) return fail(res, 404, 'Публикация не найдена');
     const name = String(row.file_name || 'config.cfg').replace(/[^a-zA-Z0-9._-]/g, '_') || 'config.cfg';
-    const body = fileBuffer(row.file_data);
+    const body = (await getBlob(row.data_key)) || fileBuffer(row.file_data);
     res.setHeader('Content-Type', 'text/plain; charset=utf-8');
     res.setHeader('Content-Length', String(body.length));
     res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -1315,9 +1540,11 @@ app.post('/api/admin/files', requireAdmin, upload.single('file'), async (req, re
     const id = newId('file');
     const name = path.basename(decodeUploadName(req.file.originalname)).slice(0, 180);
     const mime = clean(req.file.mimetype, 120) || 'application/octet-stream';
+    const objectKey = randomKey('file/' + id);
+    const stored = await putBlob(objectKey, Buffer.from(req.file.buffer), mime);
     await execute(
-      'INSERT INTO files (id, name, mime, size, data, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-      [id, name, mime, req.file.size, new Uint8Array(req.file.buffer), req.user.id, new Date().toISOString()],
+      'INSERT INTO files (id, name, mime, size, data, kv_key, uploaded_by, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+      [id, name, mime, req.file.size, stored ? new Uint8Array(0) : new Uint8Array(req.file.buffer), stored ? objectKey : '', req.user.id, new Date().toISOString()],
     );
     await audit(req.user, 'upload', 'file', id, JSON.stringify({ name, size: req.file.size }));
     res.status(201).json({ file: { id, name, mime, size: req.file.size, url: '/api/files/' + id } });
@@ -1326,7 +1553,7 @@ app.post('/api/admin/files', requireAdmin, upload.single('file'), async (req, re
 
 app.patch('/api/admin/files/:id', requireAdmin, async (req, res, next) => {
   try {
-    const file = await one('SELECT id, name FROM files WHERE id = ?', [req.params.id]);
+    const file = await one('SELECT id, name, kv_key FROM files WHERE id = ?', [req.params.id]);
     if (!file) return fail(res, 404, 'Файл не найден');
     const name = clean(req.body?.name, 180);
     if (!name) return fail(res, 422, 'Укажите название файла');
@@ -1340,11 +1567,12 @@ app.patch('/api/admin/files/:id', requireAdmin, async (req, res, next) => {
 
 app.delete('/api/admin/files/:id', requireAdmin, async (req, res, next) => {
   try {
-    const file = await one('SELECT id, name FROM files WHERE id = ?', [req.params.id]);
+    const file = await one('SELECT id, name, kv_key FROM files WHERE id = ?', [req.params.id]);
     if (!file) return fail(res, 404, 'Файл не найден');
     for (const table of ['packs', 'mods', 'configs', 'injectors']) {
       await execute('UPDATE ' + table + ' SET file_id = NULL WHERE file_id = ?', [file.id]);
     }
+    await deleteBlob(file.kv_key);
     await execute('DELETE FROM files WHERE id = ?', [file.id]);
     await audit(req.user, 'delete', 'file', file.id, JSON.stringify({ name: file.name }));
     res.status(204).end();
@@ -1425,7 +1653,7 @@ app.get('/api/files/:id', async (req, res, next) => {
   try {
     const row = await one('SELECT * FROM files WHERE id = ?', [req.params.id]);
     if (!row) return fail(res, 404, 'Файл не найден');
-    const body = fileBuffer(row.data);
+    const body = (await getBlob(row.kv_key)) || fileBuffer(row.data);
     const mime = /^[a-z0-9.+-]+\/[a-z0-9.+-]+$/i.test(String(row.mime || '')) ? String(row.mime).toLowerCase() : 'application/octet-stream';
     const inline = req.query.inline === '1' && INLINE_IMAGE_TYPES.has(mime);
     const asciiName = String(row.name || 'file').replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -1439,7 +1667,7 @@ app.get('/api/files/:id', async (req, res, next) => {
 
 const distDir = path.resolve(__dirname, '..', 'dist');
 const indexFile = path.join(distDir, 'index.html');
-if (fs.existsSync(indexFile)) {
+if (!globalThis.__MODSTACK_WORKER__ && fs.existsSync(indexFile)) {
   app.use('/assets', express.static(path.join(distDir, 'assets'), { index: false, maxAge: '1y', immutable: true }));
   app.use(express.static(distDir, { index: false, maxAge: isProduction ? '1h' : 0 }));
   app.get('*', (req, res, next) => {
@@ -1464,7 +1692,7 @@ return res.status(413).json({ error: marketRequest ? 'Файл кфг больш
   res.status(500).json({ error: isProduction ? 'Внутренняя ошибка сервера' : String(error?.message || error) });
 });
 
-async function start() {
+export async function initModstack() {
   await migrate();
   const seeded = await seed();
   if (seeded.created) {
@@ -1475,7 +1703,14 @@ async function start() {
     }
   }
   if (seeded.promoted) console.log('[modstack] existing account promoted to admin: ' + seeded.email);
-  const server = app.listen(PORT, '0.0.0.0', () => {
+  return seeded;
+}
+
+export { app };
+
+async function start() {
+ await initModstack();
+ const server = app.listen(PORT, '0.0.0.0', () => {
     console.log('[modstack] server: http://localhost:' + PORT);
     console.log('[modstack] database: ' + (/^(libsql|https?):\/\//i.test(process.env.DATABASE_URL || '') ? 'remote libSQL' : 'local SQLite'));
   });
@@ -1487,7 +1722,7 @@ async function start() {
   process.on('SIGTERM', shutdown);
 }
 
-start().catch((error) => {
+if (!globalThis.__MODSTACK_WORKER__) start().catch((error) => {
   console.error('MODSTACK failed to start', error);
   process.exit(1);
 });

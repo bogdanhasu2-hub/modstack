@@ -5,6 +5,7 @@ import {
   Bell,
   Check,
   ChevronRight,
+  CloudUpload,
   FolderCog,
   FolderOpen,
   Gamepad2,
@@ -26,6 +27,7 @@ import {
 import { Logo } from "../components/Logo";
 import { AccountMenu } from "../components/AccountMenu";
 import { GameFolderDialog } from "../components/launcher/GameFolderDialog";
+import { LauncherCloud } from "../components/launcher/LauncherCloud";
 import { LauncherConfigs } from "../components/launcher/LauncherConfigs";
 import { LauncherInjectors } from "../components/launcher/LauncherInjectors";
 import { LauncherMarket } from "../components/launcher/LauncherMarket";
@@ -37,13 +39,14 @@ import { formatBytes, useDeviceInfo, type StorageInfo } from "../lib/device";
 import { plural } from "../lib/plural";
 import { useStore } from "../store";
 
-export type LauncherTab = "home" | "mods" | "configs" | "market" | "injectors" | "store" | "settings";
+export type LauncherTab = "home" | "mods" | "configs" | "market" | "cloud" | "injectors" | "store" | "settings";
 
 const navItems = [
   { id: "home" as const, label: "Игры", icon: Gamepad2 },
   { id: "mods" as const, label: "Моды", icon: Package },
   { id: "configs" as const, label: "Конфиги", icon: SlidersHorizontal },
   { id: "market" as const, label: "Маркет кфг", icon: Store, badge: "NEW" },
+  { id: "cloud" as const, label: "Облако", icon: CloudUpload },
   { id: "injectors" as const, label: "Загрузчики", icon: ShieldCheck },
   { id: "store" as const, label: "Поддержать", icon: HeartHandshake, badge: "BETA" },
 ];
@@ -53,6 +56,7 @@ const pageTitles: Record<LauncherTab, string> = {
   mods: "Моды",
   configs: "Конфиги",
   market: "Маркет конфигов",
+  cloud: "Облако файлов",
   injectors: "Загрузчики",
   store: "Поддержать проект",
   settings: "Настройки",
@@ -495,6 +499,7 @@ export function Launcher() {
                 {tab === "mods" && <LauncherMods searchQuery={modQuery} setSearchQuery={setModQuery} />}
                 {tab === "configs" && <LauncherConfigs onLaunch={(game) => startLaunch(game)} openTab={(next) => { if (next === "settings" || next === "store") setTab(next); }} />}
           {tab === "market" && <LauncherMarket />}
+{tab === "cloud" && <LauncherCloud openTab={(next) => setTab(next)} />}
                 {tab === "injectors" && <LauncherInjectors />}
                 {tab === "store" && <LauncherStore />}
                 {tab === "settings" && <LauncherSettings initialSection={settingsSection} onOpenFolder={setFolderGame} />}

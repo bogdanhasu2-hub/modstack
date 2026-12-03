@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   CircleCheck,
+ CloudUpload,
   Cpu,
   Download,
  FlaskConical,
@@ -539,6 +540,38 @@ function ConfigShop() {
   );
 }
 
+function CloudSection() {
+ return (
+ <section className="cloud-site section-shell" id="cloud">
+ <div className="cloud-site-copy reveal">
+ <span className="section-kicker">// ОБЛАКО · ПАПКА → СЕРВЕР</span>
+ <h2>Кидайте файлы<br /><em>в папку.</em></h2>
+ <p>
+ Лаунчер следит за папкой MODSTACK в «Документах». Появился новый кфг или
+ архив мода — он сам уходит в облако, а в лаунчере остаётся аккуратная
+ библиотека без ручных загрузок и «скинь мне в личку».
+ </p>
+ <div className="cloud-site-steps">
+ <div><span>01</span><strong>Выберите папку</strong><p>Один раз укажите папку синхронизации в лаунчере.</p></div>
+ <div><span>02</span><strong>Киньте файл</strong><p>.cfg, .ini, .toml, .json или архив мода до 20 МБ.</p></div>
+ <div><span>03</span><strong>Готово</strong><p>Файл в облаке и может уйти в маркет конфигов.</p></div>
+ </div>
+ <a className="button button-lime button-large" href={LAUNCHER_DOWNLOAD} download>
+ <CloudUpload size={18} /> Скачать лаунчер
+ </a>
+ </div>
+ <div className="cloud-site-card reveal" aria-hidden="true">
+ <div className="cloud-site-card-head"><span><CloudUpload size={16} /> MODSTACK CLOUD</span><span className="cloud-live-dot">SYNC</span></div>
+ <div className="cloud-site-file"><span className="cloud-site-file-icon">CFG</span><div><strong>fps-boost.cfg</strong><p>GTA V · конфиг</p></div><span className="cloud-site-ok"><Check size={13} /></span></div>
+ <div className="cloud-site-file"><span className="cloud-site-file-icon is-mod">ZIP</span><div><strong>nve-pack.zip</strong><p>GTA V · мод</p></div><span className="cloud-site-ok"><Check size={13} /></span></div>
+ <div className="cloud-site-file is-pending"><span className="cloud-site-file-icon">INI</span><div><strong>sensitivity.ini</strong><p>CS2 · синхронизация</p></div><span className="cloud-site-sync">···</span></div>
+ <div className="cloud-site-meter"><span /></div>
+ <p className="cloud-site-note"><ShieldCheck size={13} /> Проверка форматов · без DLL и EXE · лимит 250 МБ</p>
+ </div>
+ </section>
+ );
+}
+
 function FinalCta() {
   const { setDonateOpen, setBetaOpen, packs, mods, games } = useStore();
   const totalMods = mods.length;
@@ -635,7 +668,7 @@ export function Landing() {
             <div className="hero-eyebrow">
               <span className="live-dot" />
               <span>Сборки, моды и кфг · Windows 10/11</span>
-              <span className="eyebrow-version">v3.0</span>
+              <span className="eyebrow-version">v3.1</span>
             </div>
             <h1>
               ТВОЯ ИГРА.
@@ -694,6 +727,7 @@ export function Landing() {
         <ModsSection />
 
         <ConfigShop />
+<CloudSection />
         <SiteMarket />
 
         <FinalCta />

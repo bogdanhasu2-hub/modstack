@@ -208,6 +208,38 @@ export async function downloadMarketFile(id: string, fileName: string): Promise<
   return "saved";
 }
 
+export async function downloadCloudFile(id: string, fileName: string): Promise<"saved" | "canceled"> {
+  const token = await getToken();
+  const headers = new Headers();
+  if (token) headers.set("Authorization", "Bearer " + token);
+  const response = await fetch(API_BASE + "/api/cloud/" + encodeURIComponent(id) + "/download", {
+    headers,
+    credentials: desktop ? "omit" : "include",
+  });
+  if (!response.ok) {
+    const type = response.headers.get("content-type") || "";
+    const payload = type.includes("application/json") ? await response.json().catch(() => null) : null;
+    throw new ApiError(payload?.error || "Не удалось скачать файл", response.status);
+  }
+  const blob = await response.blob();
+  const name = (fileName || "file.bin").replace(/[\\/:*?"<>|]/g, "_");
+  if (desktop && window.modstack?.saveCloudFile) {
+    const buffer = await blob.arrayBuffer();
+    const result = await window.modstack.saveCloudFile(name, bufferToBase64(buffer));
+    if (result?.error) throw new ApiError(result.error, 0);
+    return result?.ok ? "saved" : "canceled";
+  }
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1500);
+  return "saved";
+}
+
 export function adminMarketFileUrl(id: string) {
   return API_BASE + "/api/admin/market/" + encodeURIComponent(id) + "/file";
 }
@@ -287,6 +319,21 @@ export const api = {
   adminUpdateMarket: (id: string, patch: { status: MarketStatus; moderatorNote: string }) =>
     request<{ listing: MarketListing }>("/api/admin/market/" + id, { method: "PATCH", body: JSON.stringify(patch) }),
   adminDeleteMarket: (id: string) => request<null>("/api/admin/market/" + id, { method: "DELETE" }),
+ cloud: () => request<{ files: CloudFile[]; quota: CloudQuota }>("/api/cloud"),
+ cloudCheck: (hashes: string[]) =>
+ request<{ existing: string[] }>("/api/cloud/check", { method: "POST", body: JSON.stringify({ hashes }) }),
+ cloudUpload: (file: File, meta: { game: string; kind: "mod" | "config"; note?: string; sourcePath?: string }) => {
+ const body = new FormData();
+ body.append("file", file);
+ body.append("game", meta.game);
+ body.append("kind", meta.kind);
+ if (meta.note) body.append("note", meta.note);
+ if (meta.sourcePath) body.append("sourcePath", meta.sourcePath);
+ return request<{ file: CloudFile; duplicate?: boolean }>("/api/cloud", { method: "POST", body });
+ },
+ cloudDelete: (id: string) => request<null>("/api/cloud/" + id, { method: "DELETE" }),
+ cloudPublish: (id: string, note = "") =>
+ request<{ listing: MarketListing }>("/api/cloud/" + id + "/publish", { method: "POST", body: JSON.stringify({ note }) }),
 };
 
 export type AdminField = {
@@ -323,6 +370,27 @@ export type AdminFile = {
   url: string;
   created_at?: string;
   createdAt?: string;
+};
+
+export type CloudFile = {
+ id: string;
+ name: string;
+ game: string;
+ kind: "mod" | "config";
+ mime: string;
+ size: number;
+ sha256: string;
+ note: string;
+ sourcePath: string;
+ createdAt: string;
+ updatedAt: string;
+};
+
+export type CloudQuota = {
+ used: number;
+ limit: number;
+ files: number;
+ maxFile: number;
 };
 
 export type AdminUser = ApiUser & { banned: boolean; updatedAt?: string };

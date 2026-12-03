@@ -1,7 +1,4 @@
-import fs from "node:fs";
-
-const file = new URL("../catalog/catalog.json", import.meta.url);
-const raw = JSON.parse(fs.readFileSync(file, "utf8"));
+import { githubCatalogRaw as raw } from "./catalog-data.mjs";
 
 export const githubCatalog = raw;
 

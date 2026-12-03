@@ -146,7 +146,7 @@ export const configProducts: ConfigProduct[] = [
     ],
     compatibility: "Standoff 2 · Android · эмулятор",
     sales: "9.8K",
-    version: "v3.0",
+    version: "v3.1",
     code: [
       "sensitivity.x = 0.42",
       "sensitivity.y = 0.38",

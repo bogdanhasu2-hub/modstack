@@ -20,5 +20,7 @@ public/downloads/*.exe
 !public/downloads/.gitkeep
 
 # Локальные утилиты, токены и ключи
+.wrangler/
+OWNER_CREDENTIALS.txt
 /tools/
 

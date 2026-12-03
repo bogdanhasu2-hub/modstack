@@ -46,6 +46,105 @@ function secureOn(channel, listener) {
  });
 }
 
+const CLOUD_TEXT_EXTENSIONS = new Set(['.cfg', '.ini', '.toml', '.json', '.txt', '.yaml', '.yml', '.xml', '.lua']);
+const CLOUD_ARCHIVE_EXTENSIONS = new Set(['.zip', '.rar', '.7z', '.pak', '.rpf', '.oiv']);
+const CLOUD_BLOCKED_EXTENSIONS = new Set(['.exe', '.dll', '.msi', '.bat', '.cmd', '.ps1', '.vbs', '.scr', '.sys', '.drv', '.asi', '.com', '.jar', '.lnk']);
+const CLOUD_MAX_FILE = 20 * 1024 * 1024;
+const cloudRoots = new Set();
+
+function cloudExtension(name) {
+  return path.extname(String(name || '')).toLowerCase();
+}
+
+function insideCloudRoot(target) {
+  const resolved = path.resolve(String(target || ''));
+  for (const root of cloudRoots) {
+    const normalizedRoot = path.resolve(root);
+    if (resolved === normalizedRoot || resolved.startsWith(normalizedRoot + path.sep)) return true;
+  }
+  return false;
+}
+
+async function hashFile(file) {
+  return await new Promise((resolve, reject) => {
+    const hash = require('node:crypto').createHash('sha256');
+    const stream = fsSync.createReadStream(file);
+    stream.on('error', reject);
+    stream.on('data', (chunk) => hash.update(chunk));
+    stream.on('end', () => resolve(hash.digest('hex')));
+  });
+}
+
+let cloudWatcher = null;
+let cloudWatchTimer = null;
+
+function stopCloudWatcher() {
+  if (cloudWatchTimer) { clearTimeout(cloudWatchTimer); cloudWatchTimer = null; }
+  if (cloudWatcher) {
+    try { cloudWatcher.close(); } catch { /* already closed */ }
+    cloudWatcher = null;
+  }
+}
+
+function watchCloudFolder(folder) {
+  const root = path.resolve(String(folder || ''));
+  if (!isDirectory(root)) throw new Error('Папка не найдена');
+  cloudRoots.add(root);
+  stopCloudWatcher();
+  try {
+    cloudWatcher = fsSync.watch(root, { recursive: true }, () => {
+      if (cloudWatchTimer) clearTimeout(cloudWatchTimer);
+      cloudWatchTimer = setTimeout(() => {
+        cloudWatchTimer = null;
+        if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('cloud:changed');
+      }, 1400);
+    });
+    cloudWatcher.on('error', () => { /* drive may be unavailable; polling stays as fallback */ });
+    return { ok: true, folder: root };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : 'Не удалось следить за папкой' };
+  }
+}
+
+async function scanCloudFolder(root, options = {}) {
+  const folder = path.resolve(String(root || ''));
+  if (!isDirectory(folder)) throw new Error('Папка не найдена');
+  const maxFiles = Math.min(Number(options.limit || 400), 1000);
+  const files = [];
+  let skipped = 0;
+  async function walk(current, depth) {
+    if (depth > 6 || files.length >= maxFiles) return;
+    let entries;
+    try { entries = await fs.readdir(current, { withFileTypes: true }); } catch { return; }
+    for (const entry of entries) {
+      if (files.length >= maxFiles) break;
+      if (entry.name.startsWith('.')) continue;
+      if (['node_modules', '__MACOSX', 'System Volume Information', '$RECYCLE.BIN'].includes(entry.name)) continue;
+      const full = path.join(current, entry.name);
+      if (entry.isSymbolicLink()) { skipped += 1; continue; }
+      if (entry.isDirectory()) { await walk(full, depth + 1); continue; }
+      if (!entry.isFile()) continue;
+      const extension = cloudExtension(entry.name);
+      if (CLOUD_BLOCKED_EXTENSIONS.has(extension)) { skipped += 1; continue; }
+      if (!CLOUD_TEXT_EXTENSIONS.has(extension) && !CLOUD_ARCHIVE_EXTENSIONS.has(extension)) { skipped += 1; continue; }
+      let stat;
+      try { stat = await fs.stat(full); } catch { skipped += 1; continue; }
+      if (!stat.size || stat.size > CLOUD_MAX_FILE) { skipped += 1; continue; }
+      files.push({
+        name: entry.name,
+        path: full,
+        relative: path.relative(folder, full),
+        size: stat.size,
+        mtimeMs: stat.mtimeMs,
+        sha256: await hashFile(full),
+        kind: CLOUD_ARCHIVE_EXTENSIONS.has(extension) ? 'mod' : 'config',
+      });
+    }
+  }
+  await walk(folder, 0);
+  return { folder, files, skipped, truncated: files.length >= maxFiles };
+}
+
 function openExternalSafe(url) {
  try {
  const parsed = new URL(String(url || ''));
@@ -347,6 +446,61 @@ secureHandle('mods:open-folder', async (_event, target) => {
   }
 });
 
+secureHandle('cloud:pick-folder', async () => {
+  const owner = mainWindow ?? BrowserWindow.getFocusedWindow();
+  const options = {
+    title: 'Папка автосинхронизации с облаком',
+    defaultPath: path.join(app.getPath('documents'), 'MODSTACK'),
+    buttonLabel: 'Синхронизировать папку',
+    properties: ['openDirectory', 'createDirectory'],
+  };
+  const result = owner ? await dialog.showOpenDialog(owner, options) : await dialog.showOpenDialog(options);
+  if (result.canceled || !result.filePaths[0]) return null;
+  const folder = result.filePaths[0];
+  cloudRoots.add(folder);
+  return folder;
+});
+
+secureHandle('cloud:default-folder', async () => {
+  const folder = path.join(app.getPath('documents'), 'MODSTACK', 'Cloud');
+  await fs.mkdir(folder, { recursive: true });
+  cloudRoots.add(folder);
+  return folder;
+});
+
+secureHandle('cloud:scan-folder', async (_event, folder) => {
+  if (typeof folder !== 'string' || !path.isAbsolute(folder)) throw new Error('Нужен абсолютный путь к папке');
+  cloudRoots.add(folder);
+  return scanCloudFolder(folder);
+});
+
+secureHandle('cloud:watch-folder', async (_event, folder) => watchCloudFolder(folder));
+
+secureHandle('cloud:read-file', async (_event, target) => {
+  if (typeof target !== 'string' || !path.isAbsolute(target)) throw new Error('Нужен абсолютный путь к файлу');
+  if (!insideCloudRoot(target)) throw new Error('Файл вне выбранной папки синхронизации');
+  const name = path.basename(target);
+  const extension = cloudExtension(name);
+  if (CLOUD_BLOCKED_EXTENSIONS.has(extension)) throw new Error('DLL, EXE и инжекторы запрещены');
+  if (!CLOUD_TEXT_EXTENSIONS.has(extension) && !CLOUD_ARCHIVE_EXTENSIONS.has(extension)) throw new Error('Формат не поддерживается');
+  const stat = await fs.stat(target);
+  if (!stat.isFile() || stat.size < 1 || stat.size > CLOUD_MAX_FILE) throw new Error('Файл пустой или больше 20 МБ');
+  const buffer = await fs.readFile(target);
+  return {
+    ok: true,
+    name,
+    size: buffer.length,
+    kind: CLOUD_ARCHIVE_EXTENSIONS.has(extension) ? 'mod' : 'config',
+    data: buffer.toString('base64'),
+  };
+});
+
+secureHandle('cloud:open-folder', async (_event, target) => {
+  if (typeof target !== 'string' || !path.isAbsolute(target)) return { ok: false, error: 'Нужен абсолютный путь' };
+  const error = await shell.openPath(target);
+  return error ? { ok: false, error } : { ok: true };
+});
+
 secureHandle('games:detect', () => detectGames());
 
 secureHandle('games:pick-folder', async (_event, game, current) => {
@@ -421,6 +575,27 @@ secureHandle('market:save-file', async (event, payload) => {
   return { ok: true, path: result.filePath };
 });
 
+secureHandle('cloud:save-file', async (event, payload) => {
+  const rawName = path.basename(String(payload?.name || 'file.bin')).replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 140);
+  const extension = cloudExtension(rawName);
+  if (CLOUD_BLOCKED_EXTENSIONS.has(extension)) throw new Error('Исполняемые файлы и DLL запрещены');
+  if (!CLOUD_TEXT_EXTENSIONS.has(extension) && !CLOUD_ARCHIVE_EXTENSIONS.has(extension)) throw new Error('Недопустимый формат файла');
+  const base64 = String(payload?.data || '');
+  if (!base64 || base64.length > 35 * 1024 * 1024) throw new Error('Файл пустой или больше 25 МБ');
+  const buffer = Buffer.from(base64, 'base64');
+  if (!buffer.length || buffer.length > 25 * 1024 * 1024) throw new Error('Файл пустой или больше 25 МБ');
+  const owner = windowFromEvent(event) || mainWindow;
+  const options = {
+    title: 'Сохранить файл из облака',
+    defaultPath: path.join(app.getPath('downloads'), rawName),
+    filters: [{ name: 'Файл', extensions: [extension.replace('.', '') || 'bin'] }],
+  };
+  const result = owner ? await dialog.showSaveDialog(owner, options) : await dialog.showSaveDialog(options);
+  if (result.canceled || !result.filePath) return { ok: false, canceled: true };
+  await fs.writeFile(result.filePath, buffer);
+  return { ok: true, path: result.filePath };
+});
+
 secureHandle('session:get', () => readSessionToken());
 secureHandle('session:set', async (_event, token) => writeSessionToken(token === null ? null : String(token)));
 secureHandle('window:is-maximized', (event) => Boolean(windowFromEvent(event)?.isMaximized()));
@@ -452,7 +627,9 @@ app.whenReady().then(() => {
   });
 });
 
-  app.on('window-all-closed', () => {
+  app.on('will-quit', stopCloudWatcher);
+
+app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') app.quit();
   });
 }

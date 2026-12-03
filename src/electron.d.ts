@@ -20,6 +20,19 @@ declare global {
  getSessionToken: () => Promise<string | null>;
  setSessionToken: (token: string | null) => Promise<{ ok: boolean }>;
       saveConfigFile: (name: string, data: string) => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
+      pickCloudFolder: () => Promise<string | null>;
+      defaultCloudFolder: () => Promise<string>;
+      scanCloudFolder: (folder: string) => Promise<{
+        folder: string;
+        skipped: number;
+        truncated: boolean;
+        files: { name: string; path: string; relative: string; size: number; mtimeMs: number; sha256: string; kind: "mod" | "config" }[];
+      }>;
+      readCloudFile: (target: string) => Promise<{ ok: boolean; name: string; size: number; kind: "mod" | "config"; data: string }>;
+      openCloudFolder: (folder: string) => Promise<{ ok: boolean; error?: string }>;
+      watchCloudFolder: (folder: string) => Promise<{ ok: boolean; folder?: string; error?: string }>;
+      onCloudChanged: (callback: () => void) => () => void;
+      saveCloudFile: (name: string, data: string) => Promise<{ ok: boolean; canceled?: boolean; path?: string; error?: string }>;
   onMaximized: (callback: (maximized: boolean) => void) => () => void;
     };
   }
