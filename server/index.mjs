@@ -28,6 +28,8 @@ const allowedOrigins = new Set(
 );
 allowedOrigins.add('null');
 if (process.env.PUBLIC_ORIGIN) allowedOrigins.add(process.env.PUBLIC_ORIGIN);
+// Render provides the canonical service URL even before PUBLIC_ORIGIN is set.
+if (process.env.RENDER_EXTERNAL_URL) allowedOrigins.add(process.env.RENDER_EXTERNAL_URL);
 
 app.use((req, res, next) => {
   const origin = req.headers.origin;

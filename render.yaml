@@ -1,6 +1,6 @@
 services:
   - type: web
-    name: modstack
+    name: modstack-bogdanhasu2
     runtime: node
     plan: free
     region: frankfurt
@@ -25,8 +25,8 @@ services:
       - key: ADMIN_PASSWORD
         sync: false
       - key: PUBLIC_ORIGIN
-        sync: false
+        value: https://modstack-bogdanhasu2.onrender.com
       - key: LAUNCHER_URL
-        sync: false
- - key: TRUST_PROXY
- value: "1"
+        value: https://github.com/bogdanhasu2-hub/modstack/releases/download/v3.0.0/MODSTACK-Portable-3.0.0.exe
+      - key: TRUST_PROXY
+        value: "1"
